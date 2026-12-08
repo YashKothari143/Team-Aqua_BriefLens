@@ -1,5 +1,6 @@
 import os
 import time
+from typing import Optional
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -12,38 +13,67 @@ if not api_key:
 
 client = genai.Client(api_key=api_key)
 
-# Fallback sequence moving to highly stable lighter models
 MODELS_TO_TRY = [
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite"
+    "gemini-3.1-flash-lite",
 ]
 
-def generate_content_with_fallback(prompt: str, config: types.GenerateContentConfig = None):
-    last_error = None
-    
-    for idx, model_name in enumerate(MODELS_TO_TRY):
-        try:
-            print(f"🤖 Trying model: {model_name}...", flush=True)
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=config
-            )
-            return response
-        except Exception as e:
-            last_error = e
-            err_str = str(e)
-            print(f"⚠️ Model {model_name} failed: {err_str[:100]}...", flush=True)
-            
-            # If it's a traffic/capacity error, wait briefly and move to the next model
-            if any(code in err_str for code in ["503", "ResourceExhausted", "overloaded", "429"]):
-                sleep_time = (idx + 1) * 2  # Increases wait time slightly per fallback tier
-                print(f"⏳ Cooling down for {sleep_time}s before switching models...", flush=True)
-                time.sleep(sleep_time)
-            else:
-                # If it's a non-traffic error (like invalid argument), raise immediately
+_preferred_model: Optional[str] = None
+TRANSIENT_MARKERS = ("503", "429", "resourceexhausted", "overloaded", "unavailable", "quota")
+
+
+def _ordered_models() -> list[str]:
+    if _preferred_model and _preferred_model in MODELS_TO_TRY:
+        return [_preferred_model] + [m for m in MODELS_TO_TRY if m != _preferred_model]
+    return list(MODELS_TO_TRY)
+
+
+def _is_transient_error(err: Exception) -> bool:
+    msg = str(err).lower()
+    return any(marker in msg for marker in TRANSIENT_MARKERS)
+
+
+def generate_content_with_fallback(
+    prompt: str,
+    config: Optional[types.GenerateContentConfig] = None,
+    max_full_retries: int = 3,
+    retry_delay_seconds: int = 5,
+):
+    global _preferred_model
+    last_error: Optional[Exception] = None
+
+    # Total passes = initial pass + max_full_retries
+    for attempt in range(max_full_retries + 1):
+        all_busy_this_pass = True
+
+        for model_name in _ordered_models():
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=config,
+                )
+                _preferred_model = model_name
+                return response
+            except Exception as e:
+                last_error = e
+                if _is_transient_error(e):
+                    if _preferred_model == model_name:
+                        _preferred_model = None
+                    continue
+                # Non-transient error (bad prompt, auth, schema/config issue) -> fail fast
                 raise e
-                    
-    raise RuntimeError(f"All Gemini fallback models exhausted due to traffic limits. Last error: {last_error}")
+
+        if all_busy_this_pass and attempt < max_full_retries:
+            print(
+                f"All models busy. Waiting {retry_delay_seconds} seconds and retrying all again "
+                f"(retry {attempt + 1}/{max_full_retries})...",
+                flush=True,
+            )
+            time.sleep(retry_delay_seconds)
+
+    raise RuntimeError(
+        f"All models busy after {max_full_retries} full retries ({retry_delay_seconds}s each). Last error: {last_error}"
+    )
