@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Aperture,
   CornerDownLeft,
+  FileCheck2,
   FileText,
   LogOut,
   Menu,
@@ -14,6 +15,7 @@ import {
 
 interface SavedProject {
   id: string;
+  briefId: string;
   name: string;
   prompt: string;
 }
@@ -21,18 +23,21 @@ interface SavedProject {
 const INITIAL_PROJECTS: SavedProject[] = [
   {
     id: "proj-1",
+    briefId: "demo-brief-1",
     name: "Project 1",
     prompt:
       "Build a client portal with secure login, document upload, and admin approval workflow.",
   },
   {
     id: "proj-2",
+    briefId: "demo-brief-2",
     name: "Project 2",
     prompt:
       "We need a fast e-commerce app by next month integrated with our existing ERP around $15k.",
   },
   {
     id: "proj-3",
+    briefId: "demo-brief-3",
     name: "Project 3",
     prompt:
       "Create an internal HR onboarding dashboard with automated email reminders.",
@@ -73,12 +78,20 @@ export default function WorkspacePage() {
     setStatusMessage(`Loaded ${project.name}`);
   };
 
+  const handleViewClientDetails = (project: SavedProject) => {
+    setMobileMenuOpen(false);
+    navigate(`/verified/${project.briefId}`, {
+      state: { projectName: project.name },
+    });
+  };
+
   const handleSubmitPrompt = () => {
     const trimmed = prompt.trim();
     if (!trimmed) return;
 
     const newProject: SavedProject = {
       id: `proj-${Date.now()}`,
+      briefId: `brief-${Date.now()}`,
       name: `Project ${projects.length + 1}`,
       prompt: trimmed,
     };
@@ -104,23 +117,23 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden bg-navy-bg text-slate-100">
+    <div className="flex h-screen overflow-hidden bg-[#0c1421] text-slate-100">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-[1px] md:hidden"
         />
       )}
 
-      {/* Left Sidebar (Desktop fixed, Mobile slide-out drawer) */}
+      {/* Left Sidebar (Subtle navy vertical gradient + muted steel border) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-navy-border bg-navy-sidebar transition-transform duration-200 md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-[#24354f] bg-gradient-to-b from-[#172438] via-[#141f31] to-[#111b2b] transition-transform duration-200 md:static md:translate-x-0 ${
           mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         {/* Brand Header */}
-        <div className="flex items-center justify-between px-5 py-5">
+        <div className="flex items-center justify-between border-b border-[#24354f]/80 px-5 py-4">
           <button
             type="button"
             onClick={() => {
@@ -128,9 +141,11 @@ export default function WorkspacePage() {
               setPrompt("");
               setStatusMessage(null);
             }}
-            className="flex items-center gap-2.5 text-lg font-semibold text-white"
+            className="flex items-center gap-2.5 text-lg font-semibold tracking-tight text-white transition hover:opacity-90"
           >
-            <Aperture className="h-6 w-6 text-slate-300" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[#3b5275] bg-[#1e2f49] text-slate-200 shadow-inner">
+              <Aperture className="h-4 w-4" />
+            </span>
             Brief Lens
           </button>
           <button
@@ -143,25 +158,25 @@ export default function WorkspacePage() {
         </div>
 
         {/* Search Project */}
-        <div className="px-4 pb-4">
+        <div className="px-4 pt-5 pb-4">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#7c92b0]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Project"
-              className="w-full rounded-lg border border-navy-border bg-navy-surface py-2 pl-9 pr-3 text-sm text-slate-200 placeholder-slate-400 focus:border-slate-400 focus:outline-none"
+              className="w-full rounded-lg border border-[#2d405e] bg-[#111b2a]/90 py-2 pl-9 pr-3 text-sm text-slate-200 placeholder-[#7c92b0] shadow-inner transition focus:border-[#4b6e9b] focus:bg-[#142033] focus:outline-none focus:ring-1 focus:ring-[#4b6e9b]/40"
             />
           </div>
         </div>
 
         {/* Project History List */}
         <div className="flex-1 overflow-y-auto px-3">
-          <p className="px-2 pb-2 text-xs font-medium text-slate-400">
+          <p className="px-2 pb-2.5 text-xs font-medium tracking-wide text-[#8fa4c2]">
             Project History
           </p>
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {filteredProjects.length === 0 ? (
               <p className="px-2 py-2 text-xs text-slate-500">
                 No matching projects
@@ -170,19 +185,50 @@ export default function WorkspacePage() {
               filteredProjects.map((project) => {
                 const isSelected = project.id === selectedProjectId;
                 return (
-                  <button
+                  <div
                     key={project.id}
-                    type="button"
-                    onClick={() => handleSelectProject(project)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                    className={`group flex items-center gap-1 rounded-lg pr-1.5 transition-all duration-200 ${
                       isSelected
-                        ? "bg-navy-elevated font-medium text-white"
-                        : "text-slate-300 hover:bg-navy-surface"
+                        ? "border border-[#47648d]/50 bg-gradient-to-r from-[#364e70] via-[#2c4160] to-[#23354f] text-white shadow-[0_2px_12px_rgba(12,20,33,0.45)]"
+                        : "border border-transparent text-[#c1d0e4] hover:border-[#2e4363]/70 hover:bg-[#1d2d45]/80 hover:text-white"
                     }`}
                   >
-                    <FileText className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span className="truncate">{project.name}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectProject(project)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left text-sm"
+                    >
+                      <FileText
+                        className={`h-4 w-4 shrink-0 transition-colors ${
+                          isSelected
+                            ? "text-slate-100"
+                            : "text-[#7d93b2] group-hover:text-slate-200"
+                        }`}
+                      />
+                      <span
+                        className={`truncate ${
+                          isSelected ? "font-medium text-white" : ""
+                        }`}
+                      >
+                        {project.name}
+                      </span>
+                    </button>
+
+                    {/* Client Details button: smoothly pops up & glows on hover */}
+                    <button
+                      type="button"
+                      onClick={() => handleViewClientDetails(project)}
+                      title={`View client details for ${project.name}`}
+                      aria-label={`View client details for ${project.name}`}
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-all duration-200 ${
+                        isSelected
+                          ? "text-slate-200/80 opacity-85 hover:bg-[#4b6e9b] hover:text-white hover:opacity-100 hover:shadow-[0_0_12px_rgba(96,138,194,0.65)]"
+                          : "text-[#8ca4c4] opacity-0 group-hover:opacity-100 hover:bg-[#3d5a80] hover:text-white hover:shadow-[0_0_12px_rgba(96,138,194,0.6)]"
+                      }`}
+                    >
+                      <FileCheck2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 );
               })
             )}
@@ -190,34 +236,34 @@ export default function WorkspacePage() {
         </div>
 
         {/* Sidebar Footer: Settings & Account */}
-        <div className="flex items-center justify-between border-t border-navy-border px-4 py-3.5 text-sm text-slate-300">
+        <div className="flex items-center justify-between border-t border-[#24354f]/80 px-4 py-3.5 text-sm text-[#b9c8dc]">
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-navy-surface hover:text-white"
+            className="flex items-center gap-2 rounded-md px-2 py-1 transition hover:bg-[#1e2e47] hover:text-white"
           >
-            <Settings className="h-4 w-4 text-slate-400" />
+            <Settings className="h-4 w-4 text-[#859ab8]" />
             Settings
           </button>
           <button
             type="button"
             onClick={() => setAccountOpen(true)}
-            className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-navy-surface hover:text-white"
+            className="flex items-center gap-2 rounded-md px-2 py-1 transition hover:bg-[#1e2e47] hover:text-white"
           >
-            <UserCircle2 className="h-4 w-4 text-slate-400" />
+            <UserCircle2 className="h-4 w-4 text-[#859ab8]" />
             Account
           </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex flex-1 flex-col">
+      {/* Main Content Area (Deep ambient navy gradient) */}
+      <div className="flex flex-1 flex-col bg-[radial-gradient(ellipse_at_top,_#132036_0%,_#0c1421_55%,_#09101b_100%)]">
         {/* Mobile Top Bar */}
-        <header className="flex items-center justify-between border-b border-navy-border bg-navy-sidebar px-4 py-3.5 md:hidden">
+        <header className="flex items-center justify-between border-b border-[#24354f] bg-[#141f31] px-4 py-3.5 md:hidden">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="rounded-md p-1 text-slate-300 hover:bg-navy-surface"
+            className="rounded-md p-1 text-slate-300 hover:bg-[#1e2e47]"
             aria-label="Open project history"
           >
             <Menu className="h-5 w-5" />
@@ -226,7 +272,7 @@ export default function WorkspacePage() {
           <button
             type="button"
             onClick={() => setAccountOpen(true)}
-            className="rounded-md p-1 text-slate-300 hover:bg-navy-surface"
+            className="rounded-md p-1 text-slate-300 hover:bg-[#1e2e47]"
             aria-label="Account details"
           >
             <UserCircle2 className="h-5 w-5" />
@@ -234,27 +280,27 @@ export default function WorkspacePage() {
         </header>
 
         {/* Centered Hero & Project Input Box */}
-        <main className="flex flex-1 flex-col items-center justify-center px-5 pb-12">
+        <main className="flex flex-1 flex-col items-center justify-center px-5 pb-14">
           <div className="w-full max-w-xl space-y-6">
             <h1 className="text-center text-3xl font-semibold tracking-tight text-white sm:text-4xl">
               Welcome to Brief Lens
             </h1>
 
-            {/* Project Input Box */}
-            <div className="rounded-xl border border-navy-border bg-navy-surface p-4 shadow-lg focus-within:border-slate-400">
-              <label className="mb-2 block text-sm font-medium text-slate-300">
+            {/* Project Input Box (Layered navy surface gradient + subtle steel border) */}
+            <div className="rounded-xl border border-[#324766] bg-gradient-to-b from-[#1b2940] to-[#152134] p-5 shadow-[0_14px_38px_rgba(4,9,18,0.55)] transition-all focus-within:border-[#4b6e9b] focus-within:shadow-[0_0_0_1px_rgba(75,110,155,0.35),0_14px_38px_rgba(4,9,18,0.65)]">
+              <label className="mb-3 block text-sm font-medium text-[#8ea4c2]">
                 Describe your project
               </label>
               <textarea
-                rows={4}
+                rows={3}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder="Text prompt. e.g. describe your project"
-                className="w-full resize-none bg-transparent text-sm text-slate-100 placeholder-slate-400 focus:outline-none"
+                className="w-full resize-none bg-transparent text-sm leading-relaxed text-slate-100 placeholder-[#6e84a3] focus:outline-none"
               />
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-xs text-slate-500">
+              <div className="mt-3 flex items-center justify-between pt-1">
+                <span className="text-xs text-[#607696]">
                   Press Enter to analyze
                 </span>
                 <button
@@ -262,7 +308,7 @@ export default function WorkspacePage() {
                   onClick={handleSubmitPrompt}
                   disabled={!prompt.trim()}
                   title="Submit project description"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-navy-elevated text-slate-200 transition hover:bg-navy-accent disabled:opacity-40"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8fa4c2] transition-all hover:bg-[#3d5a80] hover:text-white hover:shadow-[0_0_12px_rgba(75,110,155,0.55)] disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none"
                 >
                   <CornerDownLeft className="h-4 w-4" />
                 </button>
@@ -270,7 +316,7 @@ export default function WorkspacePage() {
             </div>
 
             {statusMessage && (
-              <p className="text-center text-xs text-slate-400">
+              <p className="text-center text-xs text-[#7c92b0]">
                 {statusMessage}
               </p>
             )}
@@ -280,8 +326,8 @@ export default function WorkspacePage() {
 
       {/* Settings Modal */}
       {settingsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="w-full max-w-sm rounded-xl border border-navy-border bg-navy-sidebar p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-sm rounded-xl border border-[#2c3f5e] bg-gradient-to-b from-[#172438] to-[#121c2d] p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">Settings</h2>
               <button
@@ -299,7 +345,7 @@ export default function WorkspacePage() {
                   type="checkbox"
                   checked={autoGenerateQA}
                   onChange={(e) => setAutoGenerateQA(e.target.checked)}
-                  className="h-4 w-4 accent-navy-accent"
+                  className="h-4 w-4 accent-[#3d5a80]"
                 />
               </label>
               <label className="flex items-center justify-between">
@@ -308,14 +354,14 @@ export default function WorkspacePage() {
                   type="checkbox"
                   checked={strictQuoteCheck}
                   onChange={(e) => setStrictQuoteCheck(e.target.checked)}
-                  className="h-4 w-4 accent-navy-accent"
+                  className="h-4 w-4 accent-[#3d5a80]"
                 />
               </label>
             </div>
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
-              className="mt-6 w-full rounded-lg bg-navy-accent py-2 text-sm font-medium text-white hover:bg-navy-accent-hover"
+              className="mt-6 w-full rounded-lg bg-[#3d5a80] py-2 text-sm font-medium text-white transition hover:bg-[#4b6e9b]"
             >
               Save Preferences
             </button>
@@ -325,8 +371,8 @@ export default function WorkspacePage() {
 
       {/* Account Modal */}
       {accountOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="w-full max-w-sm rounded-xl border border-navy-border bg-navy-sidebar p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-sm rounded-xl border border-[#2c3f5e] bg-gradient-to-b from-[#172438] to-[#121c2d] p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">
                 Account Details
@@ -339,7 +385,7 @@ export default function WorkspacePage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mb-5 flex items-center gap-3 rounded-lg border border-navy-border bg-navy-surface p-3">
+            <div className="mb-5 flex items-center gap-3 rounded-lg border border-[#2c3f5e] bg-[#18253a] p-3">
               <UserCircle2 className="h-9 w-9 text-slate-300" />
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-white">
@@ -351,7 +397,7 @@ export default function WorkspacePage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 py-2 text-sm font-medium text-red-300 hover:bg-red-500/20"
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 py-2 text-sm font-medium text-red-300 transition hover:bg-red-500/20"
             >
               <LogOut className="h-4 w-4" />
               Sign Out

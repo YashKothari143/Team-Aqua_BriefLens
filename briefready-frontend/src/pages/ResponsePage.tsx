@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Aperture,
   Check,
   Copy,
   Download,
+  FileCheck2,
   FileText,
+  HelpCircle,
+  Loader2,
   LogOut,
   Menu,
   MessageSquare,
@@ -16,6 +19,7 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
+import { getProjects } from "../services/api";
 
 interface FeatureItem {
   id: string;
@@ -25,21 +29,24 @@ interface FeatureItem {
 
 interface ProjectResponseData {
   id: string;
+  briefId: string;
   name: string;
   confirmed: FeatureItem[];
   unsure: FeatureItem[];
 }
 
 interface ResponseLocationState {
+  briefId?: string;
   projectName?: string;
   confirmed?: FeatureItem[];
   unclear?: FeatureItem[];
   missing?: FeatureItem[];
 }
 
-const INITIAL_PROJECTS: ProjectResponseData[] = [
+const DEFAULT_PROJECTS: ProjectResponseData[] = [
   {
     id: "proj-1",
+    briefId: "demo-brief-1",
     name: "Project 1",
     confirmed: [
       { id: "c-1", label: "Functionality 1: User Authentication & Login", checked: true },
@@ -54,6 +61,7 @@ const INITIAL_PROJECTS: ProjectResponseData[] = [
   },
   {
     id: "proj-2",
+    briefId: "demo-brief-2",
     name: "Project 2",
     confirmed: [
       { id: "p2-c1", label: "Functionality 1: Mobile Product Catalog & Cart", checked: true },
@@ -67,6 +75,7 @@ const INITIAL_PROJECTS: ProjectResponseData[] = [
   },
   {
     id: "proj-3",
+    briefId: "demo-brief-3",
     name: "Project 3",
     confirmed: [
       { id: "p3-c1", label: "Functionality 1: Employee Onboarding Checklist", checked: true },
@@ -79,25 +88,12 @@ const INITIAL_PROJECTS: ProjectResponseData[] = [
   },
 ];
 
-function CustomCheckbox({
-  checked,
-  onChange,
-}: {
-  checked: boolean;
-  onChange: () => void;
-}) {
+function GhostFeatureRow({ widthClass }: { widthClass: string }) {
   return (
-    <button
-      type="button"
-      onClick={onChange}
-      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
-        checked
-          ? "border-navy-accent-hover bg-navy-accent text-white"
-          : "border-slate-500 bg-transparent hover:border-slate-300"
-      }`}
-    >
-      {checked && <Check className="h-3 w-3 stroke-[3]" />}
-    </button>
+    <div className="flex items-center gap-3 px-2 py-2 animate-pulse">
+      <div className="h-3.5 w-3.5 shrink-0 rounded-full bg-[#243754]" />
+      <div className={`h-3.5 rounded-md bg-[#1e2f4a] ${widthClass}`} />
+    </div>
   );
 }
 
@@ -111,9 +107,14 @@ export default function ResponsePage() {
     ? JSON.parse(storedUser)
     : { name: "Demo User", email: "demo@brieflens.com" };
 
-  // Seed Project 1 with carried-over requirements if coming from Page 3
+  // Seed initial list with carried-over requirements if coming from Page 3
   const [projects, setProjects] = useState<ProjectResponseData[]>(() => {
-    if (state.confirmed?.length || state.unclear?.length || state.missing?.length) {
+    if (
+      state.projectName ||
+      state.confirmed?.length ||
+      state.unclear?.length ||
+      state.missing?.length
+    ) {
       const mergedUnsure = [
         ...(state.unclear ?? []),
         ...(state.missing ?? []),
@@ -121,24 +122,33 @@ export default function ResponsePage() {
 
       return [
         {
-          id: "proj-1",
+          id: "proj-active",
+          briefId: state.briefId || "demo-brief-1",
           name: state.projectName || "Project 1",
-          confirmed:
-            state.confirmed?.length
-              ? state.confirmed.map((item) => ({ ...item, checked: true }))
-              : INITIAL_PROJECTS[0].confirmed,
-          unsure: mergedUnsure.length ? mergedUnsure : INITIAL_PROJECTS[0].unsure,
+          confirmed: state.confirmed?.length
+            ? state.confirmed.map((item) => ({ ...item, checked: true }))
+            : DEFAULT_PROJECTS[0].confirmed,
+          unsure: mergedUnsure.length
+            ? mergedUnsure
+            : DEFAULT_PROJECTS[0].unsure,
         },
-        ...INITIAL_PROJECTS.slice(1),
+        ...DEFAULT_PROJECTS.filter((p) => p.name !== state.projectName),
       ];
     }
-    return INITIAL_PROJECTS;
+    return DEFAULT_PROJECTS;
   });
 
-  const [selectedProjectId, setSelectedProjectId] = useState("proj-1");
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    projects[0]?.id || "proj-1"
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [followUpText, setFollowUpText] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Ghost loading states
+  const [isLoadingResponse, setIsLoadingResponse] = useState(true);
+  const [isAddingFollowUp, setIsAddingFollowUp] = useState(false);
+  const timersRef = useRef<number[]>([]);
 
   // Modals
   const [finalBriefOpen, setFinalBriefOpen] = useState(false);
@@ -148,12 +158,85 @@ export default function ResponsePage() {
   const [autoGenerateQA, setAutoGenerateQA] = useState(true);
   const [strictQuoteCheck, setStrictQuoteCheck] = useState(true);
 
+  const clearTimers = () => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  };
+
+  const triggerResponseLoad = () => {
+    clearTimers();
+    setIsLoadingResponse(true);
+    const t = window.setTimeout(() => setIsLoadingResponse(false), 650);
+    timersRef.current.push(t);
+  };
+
+  // Sync sidebar history with saved/database projects from Page 1
+  useEffect(() => {
+    triggerResponseLoad();
+
+    let active = true;
+    getProjects(user.email)
+      .then((saved) => {
+        if (!active || !saved.length) return;
+        setProjects((prev) => {
+          const existingNames = new Set(prev.map((p) => p.name));
+          const additions: ProjectResponseData[] = saved
+            .filter((s) => !existingNames.has(s.name))
+            .map((s) => ({
+              id: s.id,
+              briefId: s.briefId,
+              name: s.name,
+              confirmed: [
+                {
+                  id: `${s.id}-c1`,
+                  label: `Functionality 1: ${s.prompt}`,
+                  checked: true,
+                },
+              ],
+              unsure: [
+                {
+                  id: `${s.id}-u1`,
+                  label: "Function 1: Pending client clarification",
+                  checked: false,
+                },
+              ],
+            }));
+          return [...prev, ...additions];
+        });
+      })
+      .catch(() => {
+        // Keep current list on fetch failure
+      });
+
+    return () => {
+      active = false;
+      clearTimers();
+    };
+  }, [user.email]);
+
   const activeProject =
     projects.find((p) => p.id === selectedProjectId) ?? projects[0];
 
   const filteredProjects = projects.filter((p) =>
     p.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const handleSelectProject = (projectId: string) => {
+    if (projectId === selectedProjectId) {
+      setMobileMenuOpen(false);
+      return;
+    }
+    setSelectedProjectId(projectId);
+    setMobileMenuOpen(false);
+    triggerResponseLoad();
+  };
+
+  const handleViewClientDetails = (project: ProjectResponseData) => {
+    setMobileMenuOpen(false);
+    navigate(`/verified/${project.briefId}`, {
+      state: { projectName: project.name },
+    });
+  };
 
   const toggleFeature = (listKey: "confirmed" | "unsure", featureId: string) => {
     setProjects((prev) =>
@@ -172,25 +255,32 @@ export default function ResponsePage() {
   const handleFollowUpSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = followUpText.trim();
-    if (!trimmed) return;
+    if (!trimmed || isAddingFollowUp) return;
 
-    setProjects((prev) =>
-      prev.map((project) => {
-        if (project.id !== activeProject.id) return project;
-        return {
-          ...project,
-          confirmed: [
-            ...project.confirmed,
-            {
-              id: `c-${Date.now()}`,
-              label: `Functionality ${project.confirmed.length + 1}: ${trimmed}`,
-              checked: true,
-            },
-          ],
-        };
-      })
-    );
     setFollowUpText("");
+    setIsAddingFollowUp(true);
+
+    const t = window.setTimeout(() => {
+      setProjects((prev) =>
+        prev.map((project) => {
+          if (project.id !== activeProject.id) return project;
+          return {
+            ...project,
+            confirmed: [
+              ...project.confirmed,
+              {
+                id: `c-${Date.now()}`,
+                label: `Functionality ${project.confirmed.length + 1}: ${trimmed}`,
+                checked: true,
+              },
+            ],
+          };
+        })
+      );
+      setIsAddingFollowUp(false);
+    }, 650);
+
+    timersRef.current.push(t);
   };
 
   const buildMarkdownBrief = () => {
@@ -232,7 +322,9 @@ export default function ResponsePage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${activeProject.name.toLowerCase().replace(/\s+/g, "-")}-final-brief.md`;
+    a.download = `${activeProject.name
+      .toLowerCase()
+      .replace(/\s+/g, "-")}-final-brief.md`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -292,29 +384,31 @@ export default function ResponsePage() {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden bg-navy-bg text-slate-100">
+    <div className="flex h-screen overflow-hidden bg-[#0c1421] text-slate-100">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-[1px] md:hidden"
         />
       )}
 
-      {/* Left Sidebar: Search & Project History */}
+      {/* Left Sidebar: w-72 matching Page 3, layered dark-navy gradient */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-navy-border bg-navy-sidebar transition-transform duration-200 md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-[#24354f] bg-gradient-to-b from-[#172438] via-[#131e30] to-[#101929] transition-transform duration-200 md:static md:translate-x-0 ${
           mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        {/* Brand Header */}
-        <div className="flex items-center justify-between border-b border-navy-border px-5 py-4">
+        {/* Brand Header (Fixed h-16 aligned with right top bar) */}
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#24354f]/80 px-5">
           <button
             type="button"
             onClick={() => navigate("/")}
-            className="flex items-center gap-2.5 text-lg font-semibold text-white hover:opacity-90"
+            className="flex items-center gap-2.5 text-lg font-semibold tracking-tight text-white transition hover:opacity-90"
           >
-            <Aperture className="h-6 w-6 text-slate-300" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[#3b5275] bg-[#1e2f49] text-slate-200 shadow-inner">
+              <Aperture className="h-4 w-4" />
+            </span>
             Brief Lens
           </button>
           <button
@@ -327,25 +421,25 @@ export default function ResponsePage() {
         </div>
 
         {/* Search Project */}
-        <div className="px-4 py-4">
+        <div className="px-4 pt-5 pb-4">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#7c92b0]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Project"
-              className="w-full rounded-lg border border-navy-border bg-navy-surface py-2 pl-9 pr-3 text-sm text-slate-200 placeholder-slate-400 focus:border-slate-400 focus:outline-none"
+              className="w-full rounded-lg border border-[#2d405e] bg-[#111b2a]/90 py-2 pl-9 pr-3 text-sm text-slate-200 placeholder-[#7c92b0] shadow-inner transition focus:border-[#4b6e9b] focus:bg-[#142033] focus:outline-none focus:ring-1 focus:ring-[#4b6e9b]/40"
             />
           </div>
         </div>
 
         {/* Project History List */}
         <div className="flex-1 overflow-y-auto px-3">
-          <p className="px-2 pb-2 text-xs font-medium text-slate-400">
+          <p className="px-2 pb-2.5 text-xs font-medium tracking-wide text-[#8fa4c2]">
             Project History
           </p>
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {filteredProjects.length === 0 ? (
               <p className="px-2 py-2 text-xs text-slate-500">
                 No matching projects
@@ -354,61 +448,92 @@ export default function ResponsePage() {
               filteredProjects.map((project) => {
                 const isSelected = project.id === activeProject.id;
                 return (
-                  <button
+                  <div
                     key={project.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedProjectId(project.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                    className={`group flex items-center gap-1 rounded-lg pr-1.5 transition-all duration-200 ${
                       isSelected
-                        ? "bg-navy-elevated font-medium text-white"
-                        : "text-slate-300 hover:bg-navy-surface"
+                        ? "border border-[#47648d]/50 bg-gradient-to-r from-[#364e70] via-[#2c4160] to-[#23354f] text-white shadow-[0_2px_12px_rgba(12,20,33,0.45)]"
+                        : "border border-transparent text-[#c1d0e4] hover:border-[#2e4363]/70 hover:bg-[#1d2d45]/80 hover:text-white"
                     }`}
                   >
-                    <FileText className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span className="truncate">{project.name}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectProject(project.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left text-sm"
+                    >
+                      <FileText
+                        className={`h-4 w-4 shrink-0 transition-colors ${
+                          isSelected
+                            ? "text-slate-100"
+                            : "text-[#7d93b2] group-hover:text-slate-200"
+                        }`}
+                      />
+                      <span
+                        className={`truncate ${
+                          isSelected ? "font-medium text-white" : ""
+                        }`}
+                      >
+                        {project.name}
+                      </span>
+                    </button>
+
+                    {/* Hover-glow Client Details button */}
+                    <button
+                      type="button"
+                      onClick={() => handleViewClientDetails(project)}
+                      title={`View shared brief for ${project.name}`}
+                      aria-label={`View shared brief for ${project.name}`}
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-all duration-200 ${
+                        isSelected
+                          ? "text-slate-200/80 opacity-85 hover:bg-[#4b6e9b] hover:text-white hover:opacity-100 hover:shadow-[0_0_12px_rgba(96,138,194,0.65)]"
+                          : "text-[#8ca4c4] opacity-0 group-hover:opacity-100 hover:bg-[#3d5a80] hover:text-white hover:shadow-[0_0_12px_rgba(96,138,194,0.6)]"
+                      }`}
+                    >
+                      <FileCheck2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 );
               })
             )}
           </div>
         </div>
 
-        {/* Sidebar Footer: Settings */}
-        <div className="border-t border-navy-border px-4 py-3.5 text-sm text-slate-300">
+        {/* Sidebar Footer: Settings (Fixed h-14) */}
+        <div className="flex h-14 shrink-0 items-center border-t border-[#24354f]/80 px-4 text-sm text-[#b9c8dc]">
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-navy-surface hover:text-white"
+            className="flex items-center gap-2 rounded-md px-2 py-1 transition hover:bg-[#1e2e47] hover:text-white"
           >
-            <Settings className="h-4 w-4 text-slate-400" />
+            <Settings className="h-4 w-4 text-[#859ab8]" />
             Settings
           </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {/* Desktop Top Bar */}
-        <header className="hidden items-center justify-end border-b border-navy-border bg-navy-sidebar/60 px-6 py-3.5 md:flex">
+      {/* Main Content Area (Deep ambient navy gradient) */}
+      <div className="flex flex-1 flex-col overflow-hidden bg-[radial-gradient(ellipse_at_top,_#132036_0%,_#0c1421_55%,_#09101b_100%)]">
+        {/* Desktop Top Bar (Fixed h-16 aligned seamlessly with Brand Header) */}
+        <header className="hidden h-16 shrink-0 items-center justify-between border-b border-[#24354f]/80 bg-[#121c2d]/50 px-7 md:flex">
+          <span className="rounded-md border border-[#2b3e5c] bg-[#111b2b]/80 px-2.5 py-1 text-xs font-medium text-[#8fa4c2]">
+            {activeProject.name}
+          </span>
           <button
             type="button"
             onClick={() => setAccountOpen(true)}
-            className="flex items-center gap-2 rounded-md px-2.5 py-1 text-sm text-slate-300 hover:bg-navy-surface hover:text-white"
+            className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-[#b9c8dc] transition hover:bg-[#1e2e47] hover:text-white"
           >
-            <UserCircle2 className="h-4 w-4 text-slate-400" />
+            <UserCircle2 className="h-4 w-4 text-[#859ab8]" />
             Account
           </button>
         </header>
 
         {/* Mobile Top Bar */}
-        <header className="flex items-center justify-between border-b border-navy-border bg-navy-sidebar px-4 py-3.5 md:hidden">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#24354f] bg-[#141f31] px-4 md:hidden">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="rounded-md p-1 text-slate-300 hover:bg-navy-surface"
+            className="rounded-md p-1 text-slate-300 hover:bg-[#1e2e47]"
             aria-label="Open project history"
           >
             <Menu className="h-5 w-5" />
@@ -417,72 +542,126 @@ export default function ResponsePage() {
           <button
             type="button"
             onClick={() => setAccountOpen(true)}
-            className="rounded-md p-1 text-slate-300 hover:bg-navy-surface"
+            className="rounded-md p-1 text-slate-300 hover:bg-[#1e2e47]"
             aria-label="Account details"
           >
             <UserCircle2 className="h-5 w-5" />
           </button>
         </header>
 
-        {/* Center Card: Response from User */}
-        <main className="flex flex-1 items-center justify-center overflow-y-auto px-5 py-8">
-          <div className="w-full max-w-lg rounded-2xl border border-navy-border bg-navy-surface p-6 shadow-2xl sm:p-7">
-            {/* Card Title */}
-            <div className="mb-5 flex items-center gap-2.5">
-              <MessageSquare className="h-5 w-5 text-slate-300" />
-              <h1 className="text-lg font-semibold text-white sm:text-xl">
-                Response from User
-              </h1>
+        {/* Center Card: Response from User (max-w-xl matching Pages 1 & 3) */}
+        <main className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-8">
+          <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-[#324766] bg-gradient-to-b from-[#1b2940] to-[#152134] shadow-[0_14px_38px_rgba(4,9,18,0.55)]">
+            {/* Card Header */}
+            <div className="flex items-center justify-between border-b border-[#2a3d5c] px-7 py-5">
+              <div className="flex items-center gap-2.5">
+                <MessageSquare className="h-5 w-5 text-[#8ab4eb]" />
+                <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">
+                  Response from User
+                </h1>
+              </div>
+              <span className="text-xs font-medium text-[#7f95b5]">
+                {isLoadingResponse ? "Syncing..." : "Client Replied"}
+              </span>
             </div>
 
-            {/* Confirmed Functionality / Features */}
-            <div className="mb-6">
-              <h2 className="mb-3 text-xs font-medium tracking-wide text-slate-400">
-                Confirmed Functionality / Features
-              </h2>
-              <div className="space-y-2.5">
-                {activeProject.confirmed.map((item) => (
-                  <label
-                    key={item.id}
-                    className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-200 hover:text-white"
-                  >
-                    <CustomCheckbox
-                      checked={item.checked}
-                      onChange={() => toggleFeature("confirmed", item.id)}
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
+            {/* Card Body */}
+            <div className="space-y-6 px-7 py-6">
+              {/* Confirmed Functionality / Features */}
+              <div>
+                <h2 className="mb-2.5 text-xs font-semibold tracking-wide text-[#8fa4c2]">
+                  Confirmed Functionality / Features
+                </h2>
+                <div className="space-y-1">
+                  {isLoadingResponse ? (
+                    <>
+                      <GhostFeatureRow widthClass="w-4/5" />
+                      <GhostFeatureRow widthClass="w-3/4" />
+                      <GhostFeatureRow widthClass="w-2/3" />
+                    </>
+                  ) : (
+                    <>
+                      {activeProject.confirmed.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => toggleFeature("confirmed", item.id)}
+                          className="flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition hover:bg-[#1e2f49]/70"
+                        >
+                          {item.checked ? (
+                            <Check className="mt-0.5 h-4 w-4 shrink-0 stroke-[2.75] text-[#6d98cf]" />
+                          ) : (
+                            <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#5f7696]" />
+                          )}
+                          <span
+                            className={`leading-snug ${
+                              item.checked
+                                ? "text-[#d5e0ee]"
+                                : "text-[#7a90b0] line-through"
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                      {isAddingFollowUp && (
+                        <GhostFeatureRow widthClass="w-3/4" />
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Unsure Functionality / Features */}
+              <div>
+                <h2 className="mb-2.5 text-xs font-semibold tracking-wide text-[#8fa4c2]">
+                  Unsure Functionality / Features
+                </h2>
+                <div className="space-y-1">
+                  {isLoadingResponse ? (
+                    <>
+                      <GhostFeatureRow widthClass="w-3/4" />
+                      <GhostFeatureRow widthClass="w-2/3" />
+                    </>
+                  ) : (
+                    activeProject.unsure.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => toggleFeature("unsure", item.id)}
+                        title="Click to mark as confirmed"
+                        className="flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition hover:bg-[#1e2f49]/70"
+                      >
+                        {item.checked ? (
+                          <Check className="mt-0.5 h-4 w-4 shrink-0 stroke-[2.75] text-[#6d98cf]" />
+                        ) : (
+                          <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#6e84a3]" />
+                        )}
+                        <span
+                          className={`leading-snug ${
+                            item.checked ? "text-white" : "text-[#a8bbd4]"
+                          }`}
+                        >
+                          {item.label}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Unsure Functionality / Features */}
-            <div className="mb-7">
-              <h2 className="mb-3 text-xs font-medium tracking-wide text-slate-400">
-                Unsure Functionality / Features
-              </h2>
-              <div className="space-y-2.5">
-                {activeProject.unsure.map((item) => (
-                  <label
-                    key={item.id}
-                    className="flex cursor-pointer items-start gap-2.5 text-sm text-slate-300 hover:text-white"
-                  >
-                    <CustomCheckbox
-                      checked={item.checked}
-                      onChange={() => toggleFeature("unsure", item.id)}
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
+            {/* Card Footer: Desktop "Generate Final Brief" / Mobile "Generate PDF" */}
+            <div className="flex items-center justify-between border-t border-[#2a3d5c]/80 bg-[#121c2d]/45 px-7 py-4">
+              <span className="hidden text-xs text-[#6f85a6] md:inline">
+                Click any item to toggle confirmation before export
+              </span>
 
-            {/* Action Buttons: Desktop "Generate Final Brief" / Mobile "Generate PDF" */}
-            <div className="flex justify-end">
               <button
                 type="button"
+                disabled={isLoadingResponse}
                 onClick={() => setFinalBriefOpen(true)}
-                className="hidden items-center gap-2 rounded-lg bg-navy-accent px-4 py-2.5 text-sm font-medium text-white shadow transition hover:bg-navy-accent-hover md:inline-flex"
+                className="hidden items-center gap-2 rounded-xl border border-[#5274a3]/50 bg-gradient-to-b from-[#456691] to-[#324d70] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(8,15,28,0.5)] transition-all hover:from-[#5075a6] hover:to-[#3a5982] hover:shadow-[0_0_18px_rgba(75,110,155,0.5)] disabled:opacity-50 md:inline-flex"
               >
                 <FileText className="h-4 w-4" />
                 Generate Final Brief
@@ -490,8 +669,9 @@ export default function ResponsePage() {
 
               <button
                 type="button"
+                disabled={isLoadingResponse}
                 onClick={handleExportPDF}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-navy-accent px-4 py-2.5 text-sm font-medium text-white shadow transition hover:bg-navy-accent-hover md:hidden"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#5274a3]/50 bg-gradient-to-b from-[#456691] to-[#324d70] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(8,15,28,0.5)] transition-all hover:from-[#5075a6] hover:to-[#3a5982] disabled:opacity-50 md:hidden"
               >
                 <Download className="h-4 w-4" />
                 Generate PDF
@@ -500,26 +680,27 @@ export default function ResponsePage() {
           </div>
         </main>
 
-        {/* Bottom Follow-Up Text Box */}
-        <form
-          onSubmit={handleFollowUpSubmit}
-          className="border-t border-navy-border bg-navy-sidebar/60 px-5 py-4"
-        >
-          <div className="mx-auto flex max-w-2xl items-center gap-2 rounded-xl border border-navy-border bg-navy-surface px-4 py-2.5 focus-within:border-slate-400">
+        {/* Bottom Floating Follow-Up Text Box (No misaligned full-width border bar) */}
+        <form onSubmit={handleFollowUpSubmit} className="px-6 pt-2 pb-6">
+          <div className="mx-auto flex max-w-2xl items-center gap-2 rounded-xl border border-[#2d405e] bg-[#101a2a]/90 px-4 py-2.5 shadow-inner transition-all focus-within:border-[#4b6e9b] focus-within:bg-[#132033] focus-within:ring-1 focus-within:ring-[#4b6e9b]/40">
             <input
               type="text"
               value={followUpText}
               onChange={(e) => setFollowUpText(e.target.value)}
-              placeholder="Text box"
-              className="flex-1 bg-transparent text-sm text-slate-100 placeholder-slate-400 focus:outline-none"
+              placeholder="Text box: Add a confirmed feature or final note..."
+              className="flex-1 bg-transparent text-sm text-slate-100 placeholder-[#7187a6] focus:outline-none"
             />
             <button
               type="submit"
-              disabled={!followUpText.trim()}
-              className="rounded-lg p-1.5 text-slate-300 transition hover:bg-navy-elevated hover:text-white disabled:opacity-40"
+              disabled={!followUpText.trim() || isAddingFollowUp}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8fa4c2] transition-all hover:bg-[#3d5a80] hover:text-white hover:shadow-[0_0_12px_rgba(75,110,155,0.55)] disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none"
               aria-label="Send follow-up edit"
             >
-              <Send className="h-4 w-4" />
+              {isAddingFollowUp ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
             </button>
           </div>
         </form>
@@ -527,11 +708,11 @@ export default function ResponsePage() {
 
       {/* Final Brief Modal (Preview + Copy + Download .md + Export PDF) */}
       {finalBriefOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
-          <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-navy-border bg-navy-sidebar p-6 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between border-b border-navy-border pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-[#324766] bg-gradient-to-b from-[#172438] to-[#121c2d] p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-[#24354f] pb-3">
               <div className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-slate-300" />
+                <FileText className="h-5 w-5 text-[#8ab4eb]" />
                 <h2 className="text-base font-semibold text-white">
                   {activeProject.name} — Final Brief
                 </h2>
@@ -545,7 +726,7 @@ export default function ResponsePage() {
               </button>
             </div>
 
-            <pre className="flex-1 overflow-y-auto whitespace-pre-wrap rounded-xl border border-navy-border bg-navy-bg p-4 font-mono text-xs leading-relaxed text-slate-200">
+            <pre className="flex-1 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#2a3d5c] bg-[#0c1421] p-4 font-mono text-xs leading-relaxed text-[#d5e0ee]">
               {buildMarkdownBrief()}
             </pre>
 
@@ -553,11 +734,11 @@ export default function ResponsePage() {
               <button
                 type="button"
                 onClick={handleCopyMarkdown}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-navy-border bg-navy-surface px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-navy-elevated"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2d405e] bg-[#18253a] px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-[#23354f] hover:text-white"
               >
                 {copied ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-teal-400" />
+                    <Check className="h-3.5 w-3.5 text-[#8ab4eb]" />
                     Copied
                   </>
                 ) : (
@@ -570,7 +751,7 @@ export default function ResponsePage() {
               <button
                 type="button"
                 onClick={handleDownloadMarkdown}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-navy-border bg-navy-surface px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-navy-elevated"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#2d405e] bg-[#18253a] px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-[#23354f] hover:text-white"
               >
                 <Download className="h-3.5 w-3.5" />
                 Download .md
@@ -578,7 +759,7 @@ export default function ResponsePage() {
               <button
                 type="button"
                 onClick={handleExportPDF}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-navy-accent px-4 py-2 text-xs font-semibold text-white hover:bg-navy-accent-hover"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#5274a3]/50 bg-gradient-to-b from-[#456691] to-[#324d70] px-4 py-2 text-xs font-semibold text-white transition hover:from-[#5075a6] hover:to-[#3a5982]"
               >
                 <Printer className="h-3.5 w-3.5" />
                 Generate PDF
@@ -590,8 +771,8 @@ export default function ResponsePage() {
 
       {/* Settings Modal */}
       {settingsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="w-full max-w-sm rounded-xl border border-navy-border bg-navy-sidebar p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-sm rounded-xl border border-[#2c3f5e] bg-gradient-to-b from-[#172438] to-[#121c2d] p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">Settings</h2>
               <button
@@ -609,7 +790,7 @@ export default function ResponsePage() {
                   type="checkbox"
                   checked={autoGenerateQA}
                   onChange={(e) => setAutoGenerateQA(e.target.checked)}
-                  className="h-4 w-4 accent-navy-accent"
+                  className="h-4 w-4 accent-[#3d5a80]"
                 />
               </label>
               <label className="flex items-center justify-between">
@@ -618,14 +799,14 @@ export default function ResponsePage() {
                   type="checkbox"
                   checked={strictQuoteCheck}
                   onChange={(e) => setStrictQuoteCheck(e.target.checked)}
-                  className="h-4 w-4 accent-navy-accent"
+                  className="h-4 w-4 accent-[#3d5a80]"
                 />
               </label>
             </div>
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
-              className="mt-6 w-full rounded-lg bg-navy-accent py-2 text-sm font-medium text-white hover:bg-navy-accent-hover"
+              className="mt-6 w-full rounded-lg bg-[#3d5a80] py-2 text-sm font-medium text-white transition hover:bg-[#4b6e9b]"
             >
               Save Preferences
             </button>
@@ -635,8 +816,8 @@ export default function ResponsePage() {
 
       {/* Account Modal */}
       {accountOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
-          <div className="w-full max-w-sm rounded-xl border border-navy-border bg-navy-sidebar p-6 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-sm rounded-xl border border-[#2c3f5e] bg-gradient-to-b from-[#172438] to-[#121c2d] p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-white">
                 Account Details
@@ -649,7 +830,7 @@ export default function ResponsePage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mb-5 flex items-center gap-3 rounded-lg border border-navy-border bg-navy-surface p-3">
+            <div className="mb-5 flex items-center gap-3 rounded-lg border border-[#2c3f5e] bg-[#18253a] p-3">
               <UserCircle2 className="h-9 w-9 text-slate-300" />
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-white">
@@ -661,7 +842,7 @@ export default function ResponsePage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 py-2 text-sm font-medium text-red-300 hover:bg-red-500/20"
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 py-2 text-sm font-medium text-red-300 transition hover:bg-red-500/20"
             >
               <LogOut className="h-4 w-4" />
               Sign Out

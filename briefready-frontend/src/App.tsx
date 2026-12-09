@@ -5,6 +5,7 @@ import AnalysisPage from "./pages/AnalysisPage";
 import QAGeneratedPage from "./pages/QAGeneratedPage";
 import ResponsePage from "./pages/ResponsePage";
 import ClientPortalPage from "./pages/ClietnPortalPage";
+import VerifiedBriefPage from "./pages/VerifiedBriefPage";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = Boolean(localStorage.getItem("brieflens_user"));
@@ -47,7 +48,10 @@ export default function App() {
           </ProtectedRoute>
         }
       />
+      {/* Client-only clarification form */}
       <Route path="/portal/:portalToken" element={<ClientPortalPage />} />
+      {/* Shared verified brief accessible to both client and freelancer */}
+      <Route path="/verified/:briefId" element={<VerifiedBriefPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
