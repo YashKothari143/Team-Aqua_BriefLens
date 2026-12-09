@@ -92,3 +92,24 @@ def run_pipeline(request: ProjectRequest):
         if "all models busy" in err_msg.lower():
             raise HTTPException(status_code=503, detail=err_msg)
         raise HTTPException(status_code=500, detail=err_msg)
+    from fast_pipeline import run_fast_4_agent_pipeline
+
+
+
+import traceback
+from fast_pipeline import run_fast_4_agent_pipeline
+
+
+@app.post("/api/analyze-fast")
+def run_fast_pipeline_endpoint(request: ProjectRequest):
+    try:
+        return run_fast_4_agent_pipeline(
+            project_description=request.project_description,
+            client_answers=request.client_answers,
+            use_cache=True,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
