@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
+  AlertCircle,
   Aperture,
   Check,
   LogOut,
@@ -11,6 +12,7 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
+import { analyzeBrief, type AnalyzeApiResponse } from "../services/api";
 
 interface ChatMessage {
   id: string;
@@ -28,6 +30,7 @@ interface LocationState {
   projectId?: string;
   briefId?: string;
   projectName?: string;
+  project_description?: string;
   prompt?: string;
 }
 
@@ -36,9 +39,43 @@ type SectionKey = "confirmed" | "unclear" | "missing";
 const DEFAULT_PROMPT =
   "Build a client portal with secure login and document upload";
 
+function extractListFromUnknown(source: unknown, keys: string[]): string[] {
+  if (!source || typeof source !== "object") return [];
+  const record = source as Record<string, unknown>;
+  for (const key of keys) {
+    const val = record[key];
+    if (Array.isArray(val)) {
+      return val
+        .map((item) => {
+          if (typeof item === "string") return item;
+          if (item && typeof item === "object") {
+            const obj = item as Record<string, unknown>;
+            const mainText =
+              obj.requirement_description ||
+              obj.title ||
+              obj.name ||
+              obj.description ||
+              obj.summary ||
+              obj.requirement ||
+              obj.issue;
+            if (mainText) {
+              return obj.explanation
+                ? `${String(mainText)} — ${String(obj.explanation)}`
+                : String(mainText);
+            }
+            return JSON.stringify(obj);
+          }
+          return "";
+        })
+        .filter(Boolean);
+    }
+  }
+  return [];
+}
+    
 function GhostItemRow({ widthClass }: { widthClass: string }) {
   return (
-    <div className="flex items-center gap-3 px-2 py-2 animate-pulse">
+    <div className="flex animate-pulse items-center gap-3 px-2 py-2">
       <div className="h-3.5 w-3.5 shrink-0 rounded-full bg-[#243754]" />
       <div className={`h-3.5 rounded-md bg-[#1e2f4a] ${widthClass}`} />
     </div>
@@ -48,7 +85,7 @@ function GhostItemRow({ widthClass }: { widthClass: string }) {
 function SectionStatusIcon({ loaded }: { loaded: boolean }) {
   if (!loaded) {
     return (
-      <span className="h-4 w-4 shrink-0 rounded-full bg-[#243754] animate-pulse" />
+      <span className="h-4 w-4 shrink-0 animate-pulse rounded-full bg-[#243754]" />
     );
   }
   return (
@@ -61,7 +98,8 @@ export default function AnalysisPage() {
   const location = useLocation();
   const state = (location.state as LocationState | null) ?? {};
 
-  const initialPrompt = state.prompt?.trim() || DEFAULT_PROMPT;
+  const initialDescription =
+    state.project_description?.trim() || state.prompt?.trim() || DEFAULT_PROMPT;
   const projectName = state.projectName || "Project 1";
   const briefId = state.briefId || "demo-brief-1";
 
@@ -70,20 +108,23 @@ export default function AnalysisPage() {
     ? JSON.parse(storedUser)
     : { name: "Demo User", email: "demo@brieflens.com" };
 
-  // Chat Thread state
+  const [currentDescription, setCurrentDescription] =
+    useState(initialDescription);
+  const [analysisData, setAnalysisData] = useState<AnalyzeApiResponse | null>(
+    null
+  );
+
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { id: "m-1", role: "prompt", text: initialPrompt },
+    { id: "m-1", role: "prompt", text: initialDescription },
     {
       id: "m-2",
       role: "response",
-      text: "I've identified user authentication, document storage, and portal dashboard needs. Analyzing details...",
+      text: "Analyzing your project description across the 4-agent pipeline...",
     },
   ]);
   const [inputText, setInputText] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(true);
-  const [isAddingFollowUp, setIsAddingFollowUp] = useState(false);
-
-  // Progressive discovery state for ghost loading -> tick mark transition
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loadedSections, setLoadedSections] = useState<
     Record<SectionKey, boolean>
   >({
@@ -92,107 +133,133 @@ export default function AnalysisPage() {
     missing: false,
   });
 
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
-  const timersRef = useRef<number[]>([]);
+  const [confirmed, setConfirmed] = useState<RequirementItem[]>([]);
+  const [unclear, setUnclear] = useState<RequirementItem[]>([]);
+  const [missing, setMissing] = useState<RequirementItem[]>([]);
 
-  // Live Analysis Panel state
-  const [confirmed, setConfirmed] = useState<RequirementItem[]>([
-    { id: "c-1", label: "Feature 1: User Authentication & Login", checked: true },
-    { id: "c-2", label: "Feature 2: Document Upload & Storage", checked: true },
-    { id: "c-3", label: "Feature 3: Client Portal Dashboard", checked: true },
-  ]);
-
-  const [unclear] = useState<RequirementItem[]>([
-    { id: "u-1", label: "Requirement 1: Document file size limits?", checked: true },
-    { id: "u-2", label: "Requirement 2: Admin approval workflow?", checked: true },
-  ]);
-
-  const [missing] = useState<RequirementItem[]>([
-    { id: "mi-1", label: "Requirement 1: Email notification service", checked: true },
-    { id: "mi-2", label: "Requirement 2: Activity logs & audit trail", checked: true },
-  ]);
-
-  // Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [autoGenerateQA, setAutoGenerateQA] = useState(true);
   const [strictQuoteCheck, setStrictQuoteCheck] = useState(true);
 
-  const clearScheduledTimers = () => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-  };
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  const runAnalysisPass = () => {
-    clearScheduledTimers();
-    setIsAnalyzing(true);
-    setLoadedSections({ confirmed: false, unclear: false, missing: false });
+  const runRealAnalysis = useCallback(
+    async (descriptionToAnalyze: string, appendChatReply = false) => {
+      setIsAnalyzing(true);
+      setErrorMessage(null);
+      setLoadedSections({ confirmed: false, unclear: false, missing: false });
 
-    const t1 = window.setTimeout(() => {
-      setLoadedSections((prev) => ({ ...prev, confirmed: true }));
-    }, 650);
+      try {
+        const res = await analyzeBrief({
+          project_description: descriptionToAnalyze,
+          client_answers: {},
+        });
 
-    const t2 = window.setTimeout(() => {
-      setLoadedSections((prev) => ({ ...prev, unclear: true }));
-    }, 1250);
+        setAnalysisData(res);
 
-    const t3 = window.setTimeout(() => {
-      setLoadedSections((prev) => ({ ...prev, missing: true }));
-      setIsAnalyzing(false);
-    }, 1850);
+        const extractedConfirmed = extractListFromUnknown(
+          res.extracted_requirements,
+          [
+            "confirmed_requirements",
+            "requirements",
+            "features",
+            "functional_requirements",
+            "explicit_requirements",
+          ]
+        );
+        const extractedUnclear = extractListFromUnknown(res.gap_analysis, [
+          "unclear_requirements",
+          "ambiguous_requirements",
+          "unclear",
+          "ambiguities",
+        ]);
+        const extractedMissing = extractListFromUnknown(res.gap_analysis, [
+          "missing_requirements",
+          "missing_information",
+          "missing",
+          "gaps",
+        ]);
 
-    timersRef.current = [t1, t2, t3];
-  };
+        setConfirmed(
+          (extractedConfirmed.length > 0
+            ? extractedConfirmed
+            : res.project_brief?.confirmed_requirements || []
+          ).map((label, idx) => ({
+            id: `c-${idx + 1}`,
+            label,
+            checked: true,
+          }))
+        );
+
+        setUnclear(
+          extractedUnclear.map((label, idx) => ({
+            id: `u-${idx + 1}`,
+            label,
+            checked: false,
+          }))
+        );
+
+        setMissing(
+          (extractedMissing.length > 0
+            ? extractedMissing
+            : res.interview_questions?.questions.map(
+                (q) => `${q.target_issue}: ${q.question}`
+              ) || []
+          ).map((label, idx) => ({
+            id: `mi-${idx + 1}`,
+            label,
+            checked: false,
+          }))
+        );
+
+        setLoadedSections({ confirmed: true, unclear: true, missing: true });
+
+        if (appendChatReply) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `m-${Date.now()}`,
+              role: "response",
+              text: `Analysis updated (${res.interview_questions?.questions?.length ?? 0} clarification questions prepared).`,
+            },
+          ]);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Failed to analyze brief.";
+        setErrorMessage(msg);
+        setLoadedSections({ confirmed: true, unclear: true, missing: true });
+      } finally {
+        setIsAnalyzing(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
-    runAnalysisPass();
-    return () => clearScheduledTimers();
-  }, []);
+    runRealAnalysis(initialDescription, false);
+  }, [initialDescription, runRealAnalysis]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const handleSendMessage = (e?: React.FormEvent) => {
+  const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = inputText.trim();
-    if (!trimmed || isAddingFollowUp) return;
+    if (!trimmed || isAnalyzing) return;
 
-    const userMsg: ChatMessage = {
-      id: `m-${Date.now()}`,
-      role: "prompt",
-      text: trimmed,
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
+    const updatedDescription = `${currentDescription}\nAdditional detail: ${trimmed}`;
+    setCurrentDescription(updatedDescription);
     setInputText("");
-    setIsAnalyzing(true);
-    setIsAddingFollowUp(true);
 
-    const followUpTimer = window.setTimeout(() => {
-      setConfirmed((prev) => [
-        ...prev,
-        {
-          id: `c-${Date.now()}`,
-          label: `Feature ${prev.length + 1}: ${trimmed}`,
-          checked: true,
-        },
-      ]);
+    setMessages((prev) => [
+      ...prev,
+      { id: `m-${Date.now()}`, role: "prompt", text: trimmed },
+    ]);
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `m-${Date.now() + 1}`,
-          role: "response",
-          text: "Added to the functionality list. Review the updated requirements on the right.",
-        },
-      ]);
-
-      setIsAddingFollowUp(false);
-      setIsAnalyzing(false);
-    }, 950);
-
-    timersRef.current.push(followUpTimer);
+    await runRealAnalysis(updatedDescription, true);
   };
 
   const handleGenerateQA = () => {
@@ -200,7 +267,10 @@ export default function AnalysisPage() {
       state: {
         briefId,
         projectName,
-        portalToken: "demo-token-123",
+        project_description: currentDescription,
+        portalToken:
+          analysisData?.interview_questions?.project_id || "live-session",
+        analysisData,
         confirmed,
         unclear,
         missing,
@@ -217,11 +287,9 @@ export default function AnalysisPage() {
     title: string,
     sectionKey: SectionKey,
     items: RequirementItem[],
-    ghostWidths: string[],
-    showFollowUpGhost = false
+    ghostWidths: string[]
   ) => {
     const isLoaded = loadedSections[sectionKey];
-
     return (
       <div>
         <div className="mb-3 flex items-center gap-2.5">
@@ -234,54 +302,33 @@ export default function AnalysisPage() {
             {title}
           </h3>
         </div>
-
         <div className="space-y-1.5 pl-6">
           {!isLoaded ? (
             ghostWidths.map((w, idx) => (
-              <GhostItemRow key={`${sectionKey}-ghost-${idx}`} widthClass={w} />
+              <GhostItemRow
+                key={`${sectionKey}-ghost-${idx}`}
+                widthClass={w}
+              />
             ))
+          ) : items.length === 0 ? (
+            <p className="px-2 py-1 text-xs text-[#7c92b0]">
+              None detected in this pass.
+            </p>
           ) : (
-            <>
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm text-[#c8d6e8] transition hover:bg-[#192840]/60 hover:text-white"
-                >
-                  <Check className="mt-0.5 h-4 w-4 shrink-0 stroke-[2.5] text-[#6d98cf]" />
-                  <span className="leading-snug">{item.label}</span>
-                </div>
-              ))}
-              {showFollowUpGhost && <GhostItemRow widthClass="w-3/4" />}
-            </>
+            items.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm text-[#c8d6e8] transition hover:bg-[#192840]/60 hover:text-white"
+              >
+                <Check className="mt-0.5 h-4 w-4 shrink-0 stroke-[2.5] text-[#6d98cf]" />
+                <span className="leading-snug">{item.label}</span>
+              </div>
+            ))
           )}
         </div>
       </div>
     );
   };
-
-  const renderRequirementsPanel = () => (
-    <div className="space-y-7">
-      {renderSection(
-        "Confirmed Functionality / Features",
-        "confirmed",
-        confirmed,
-        ["w-4/5", "w-3/4", "w-2/3"],
-        isAddingFollowUp
-      )}
-      {renderSection(
-        "Unclear Requirements",
-        "unclear",
-        unclear,
-        ["w-3/4", "w-2/3"]
-      )}
-      {renderSection(
-        "Missing Requirements",
-        "missing",
-        missing,
-        ["w-4/5", "w-3/5"]
-      )}
-    </div>
-  );
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#0c1421] text-slate-100">
@@ -306,11 +353,9 @@ export default function AnalysisPage() {
         </button>
       </header>
 
-      {/* Main Split-Screen Body (Desktop) / Stacked Body (Mobile) */}
       <div className="flex flex-1 flex-col overflow-hidden md:flex-row">
-        {/* LEFT PANE (Desktop Chat Thread) */}
+        {/* LEFT PANE: Chat Thread */}
         <section className="hidden w-1/2 flex-col border-r border-[#24354f] bg-gradient-to-b from-[#172438] via-[#131e30] to-[#101929] md:flex">
-          {/* Brand Top Bar */}
           <div className="flex items-center justify-between border-b border-[#24354f]/80 px-6 py-4">
             <button
               type="button"
@@ -327,12 +372,10 @@ export default function AnalysisPage() {
             </span>
           </div>
 
-          {/* Chat Thread Label */}
           <div className="border-b border-[#24354f]/60 bg-[#101929]/35 py-2 text-center text-xs font-medium tracking-wide text-[#7f95b5]">
             Chat Thread
           </div>
 
-          {/* Messages */}
           <div className="flex-1 space-y-4 overflow-y-auto px-6 py-6">
             {messages.map((msg) => (
               <div
@@ -358,19 +401,18 @@ export default function AnalysisPage() {
             <div ref={chatEndRef} />
           </div>
 
-          {/* Desktop Chat Input */}
           <form onSubmit={handleSendMessage} className="px-6 pt-2 pb-5">
             <div className="flex items-center gap-2 rounded-xl border border-[#2d405e] bg-[#101a2a]/90 px-4 py-2.5 shadow-inner transition-all focus-within:border-[#4b6e9b] focus-within:bg-[#132033] focus-within:ring-1 focus-within:ring-[#4b6e9b]/40">
               <input
                 type="text"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
-                placeholder="Text box: Ask a question or add details..."
+                placeholder="Add follow-up details or refinements..."
                 className="flex-1 bg-transparent text-sm text-slate-100 placeholder-[#7187a6] focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={!inputText.trim() || isAddingFollowUp}
+                disabled={!inputText.trim() || isAnalyzing}
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8fa4c2] transition-all hover:bg-[#3d5a80] hover:text-white hover:shadow-[0_0_12px_rgba(75,110,155,0.55)] disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none"
                 aria-label="Send message"
               >
@@ -380,9 +422,8 @@ export default function AnalysisPage() {
           </form>
         </section>
 
-        {/* RIGHT PANE (Live Analysis Panel on Desktop, Stacked Top on Mobile) */}
+        {/* RIGHT PANE: Live Analysis Panel */}
         <section className="flex flex-1 flex-col overflow-hidden bg-[radial-gradient(ellipse_at_top,_#132036_0%,_#0c1421_55%,_#09101b_100%)] md:w-1/2">
-          {/* Analyzing Header */}
           <div className="px-7 pt-5">
             <div className="flex items-center justify-between border-b border-[#24354f] pb-4">
               <h2 className="text-xl font-semibold tracking-tight text-white">
@@ -390,9 +431,10 @@ export default function AnalysisPage() {
               </h2>
               <button
                 type="button"
-                onClick={runAnalysisPass}
+                onClick={() => runRealAnalysis(currentDescription, false)}
+                disabled={isAnalyzing}
                 title="Re-analyze brief"
-                className="rounded-lg p-1.5 text-[#8fa4c2] transition-all hover:bg-[#1e2f49] hover:text-white hover:shadow-[0_0_12px_rgba(75,110,155,0.4)]"
+                className="rounded-lg p-1.5 text-[#8fa4c2] transition-all hover:bg-[#1e2f49] hover:text-white hover:shadow-[0_0_12px_rgba(75,110,155,0.4)] disabled:opacity-40"
               >
                 <RefreshCw
                   className={`h-5 w-5 ${isAnalyzing ? "animate-spin" : ""}`}
@@ -401,27 +443,50 @@ export default function AnalysisPage() {
             </div>
           </div>
 
-          {/* Scrollable Requirements with Ghost Loading */}
-          <div className="flex-1 overflow-y-auto px-7 py-6">
-            {renderRequirementsPanel()}
+          <div className="flex-1 space-y-7 overflow-y-auto px-7 py-6">
+            {errorMessage && (
+              <div className="flex items-start gap-3 rounded-xl border border-red-500/40 bg-red-950/35 px-4 py-3 text-sm text-red-200">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <div className="flex-1">
+                  <p className="font-medium">Backend Analysis Error</p>
+                  <p className="mt-0.5 text-xs text-red-200/85">
+                    {errorMessage}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {renderSection(
+              "Confirmed Functionality / Features",
+              "confirmed",
+              confirmed,
+              ["w-4/5", "w-3/4", "w-2/3"]
+            )}
+            {renderSection("Unclear Requirements", "unclear", unclear, [
+              "w-3/4",
+              "w-2/3",
+            ])}
+            {renderSection("Missing Requirements", "missing", missing, [
+              "w-4/5",
+              "w-3/5",
+            ])}
           </div>
 
-          {/* Generate Q&A Action Button */}
           <div className="px-7 pt-2 pb-5">
             <button
               type="button"
               onClick={handleGenerateQA}
-              disabled={isAnalyzing}
+              disabled={isAnalyzing || !analysisData}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#5274a3]/50 bg-gradient-to-b from-[#456691] to-[#324d70] px-5 py-3 text-sm font-semibold text-white shadow-[0_6px_22px_rgba(8,15,28,0.55)] transition-all hover:from-[#5075a6] hover:to-[#3a5982] hover:shadow-[0_0_20px_rgba(75,110,155,0.5)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-4 w-4 ${isAnalyzing ? "animate-spin" : ""}`}
               />
-              {isAnalyzing ? "Finding Requirements..." : "Generate Q&A"}
+              {isAnalyzing ? "Analyzing Brief..." : "Generate Q&A"}
             </button>
           </div>
 
-          {/* Mobile Chat Dock (Visible on Mobile only) */}
+          {/* Mobile Chat Dock */}
           <div className="border-t border-[#24354f] bg-[#121c2d] px-4 py-3 md:hidden">
             <div className="mb-2.5 max-h-28 space-y-2 overflow-y-auto">
               {messages.slice(-2).map((msg) => (
@@ -459,7 +524,7 @@ export default function AnalysisPage() {
               />
               <button
                 type="submit"
-                disabled={!inputText.trim() || isAddingFollowUp}
+                disabled={!inputText.trim() || isAnalyzing}
                 className="text-[#8fa4c2] hover:text-white disabled:opacity-35"
               >
                 <Send className="h-4 w-4" />
@@ -469,8 +534,8 @@ export default function AnalysisPage() {
         </section>
       </div>
 
-      {/* Desktop Bottom Footer Bar (Settings left, Account right) */}
-      <footer className="hidden items-center justify-between border-t border-[#24354f]/80 bg-gradient-to-r from-[#121c2d] via-[#131e30] to-[#121c2d] px-6 py-3 text-sm text-[#b9c8dc] md:flex">
+      {/* Desktop Footer */}
+      <footer className="hidden h-14 shrink-0 items-center justify-between border-t border-[#24354f]/80 bg-gradient-to-r from-[#121c2d] via-[#131e30] to-[#121c2d] px-6 text-sm text-[#b9c8dc] md:flex">
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}

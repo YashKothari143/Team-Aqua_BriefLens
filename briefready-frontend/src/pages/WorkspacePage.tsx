@@ -20,6 +20,8 @@ interface SavedProject {
   prompt: string;
 }
 
+const STORAGE_KEY = "brieflens_projects";
+
 const INITIAL_PROJECTS: SavedProject[] = [
   {
     id: "proj-1",
@@ -44,6 +46,19 @@ const INITIAL_PROJECTS: SavedProject[] = [
   },
 ];
 
+function loadSavedProjects(): SavedProject[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // Fall back to default projects if stored data is invalid
+  }
+  return INITIAL_PROJECTS;
+}
+
 export default function WorkspacePage() {
   const navigate = useNavigate();
 
@@ -52,9 +67,9 @@ export default function WorkspacePage() {
     ? JSON.parse(storedUser)
     : { name: "Demo User", email: "demo@brieflens.com" };
 
-  const [projects, setProjects] = useState<SavedProject[]>(INITIAL_PROJECTS);
+  const [projects, setProjects] = useState<SavedProject[]>(loadSavedProjects);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    "proj-1"
+    () => loadSavedProjects()[0]?.id ?? null
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -96,11 +111,19 @@ export default function WorkspacePage() {
       prompt: trimmed,
     };
 
-    setProjects((prev) => [newProject, ...prev]);
+    const updated = [newProject, ...projects];
+    setProjects(updated);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
     setSelectedProjectId(newProject.id);
 
     navigate("/analyze", {
-      state: { projectName: newProject.name, prompt: trimmed },
+      state: {
+        projectId: newProject.id,
+        briefId: newProject.briefId,
+        projectName: newProject.name,
+        project_description: trimmed,
+        prompt: trimmed,
+      },
     });
   };
 
@@ -160,13 +183,13 @@ export default function WorkspacePage() {
         {/* Search Project */}
         <div className="px-4 pt-5 pb-4">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#7c92b0]" />
+            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#7c92b0]" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search Project"
-              className="w-full rounded-lg border border-[#2d405e] bg-[#111b2a]/90 py-2 pl-9 pr-3 text-sm text-slate-200 placeholder-[#7c92b0] shadow-inner transition focus:border-[#4b6e9b] focus:bg-[#142033] focus:outline-none focus:ring-1 focus:ring-[#4b6e9b]/40"
+              className="w-full rounded-lg border border-[#2d405e] bg-[#111b2a]/90 py-2 pr-3 pl-9 text-sm text-slate-200 placeholder-[#7c92b0] shadow-inner transition focus:border-[#4b6e9b] focus:bg-[#142033] focus:ring-1 focus:ring-[#4b6e9b]/40 focus:outline-none"
             />
           </div>
         </div>
@@ -340,7 +363,9 @@ export default function WorkspacePage() {
             </div>
             <div className="space-y-4 text-sm">
               <label className="flex items-center justify-between">
-                <span className="text-slate-300">Auto-suggest Q&amp;A links</span>
+                <span className="text-slate-300">
+                  Auto-suggest Q&amp;A links
+                </span>
                 <input
                   type="checkbox"
                   checked={autoGenerateQA}

@@ -48,9 +48,7 @@ export default function App() {
           </ProtectedRoute>
         }
       />
-      {/* Client-only clarification form */}
       <Route path="/portal/:portalToken" element={<ClientPortalPage />} />
-      {/* Shared verified brief accessible to both client and freelancer */}
       <Route path="/verified/:briefId" element={<VerifiedBriefPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
