@@ -14,6 +14,7 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
+import type { AnalyzeApiResponse } from "../services/api";
 
 interface RequirementItem {
   id: string;
@@ -24,7 +25,9 @@ interface RequirementItem {
 interface QALocationState {
   briefId?: string;
   projectName?: string;
+  project_description?: string;
   portalToken?: string;
+  analysisData?: AnalyzeApiResponse;
   confirmed?: RequirementItem[];
   unclear?: RequirementItem[];
   missing?: RequirementItem[];
@@ -53,10 +56,20 @@ export default function QAGeneratedPage() {
 
   const briefId = state.briefId || "demo-brief-1";
   const projectName = state.projectName || "Project 1";
-  const portalToken = state.portalToken || "demo-token-123";
-  const knownReqs = state.confirmed?.length ? state.confirmed : FALLBACK_CONFIRMED;
-  const missingReqs = state.missing?.length ? state.missing : FALLBACK_MISSING;
-  const unclearReqs = state.unclear?.length ? state.unclear : FALLBACK_UNCLEAR;
+  const portalToken =
+    state.portalToken ||
+    state.analysisData?.interview_questions?.project_id ||
+    briefId;
+
+  const knownReqs = state.confirmed?.length
+    ? state.confirmed
+    : FALLBACK_CONFIRMED;
+  const missingReqs = state.missing?.length
+    ? state.missing
+    : FALLBACK_MISSING;
+  const unclearReqs = state.unclear?.length
+    ? state.unclear
+    : FALLBACK_UNCLEAR;
 
   const qaUrl = `${window.location.origin}/portal/${portalToken}`;
 
@@ -65,7 +78,7 @@ export default function QAGeneratedPage() {
     ? JSON.parse(storedUser)
     : { name: "Demo User", email: "demo@brieflens.com" };
 
-  const [isGenerating, setIsGenerating] = useState(true);
+  const [isGenerating, setIsGenerating] = useState(!state.analysisData);
   const [copied, setCopied] = useState(false);
   const [nextPrompt, setNextPrompt] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -77,9 +90,23 @@ export default function QAGeneratedPage() {
   const [strictQuoteCheck, setStrictQuoteCheck] = useState(true);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setIsGenerating(false), 1500);
+    if (state.analysisData) {
+      localStorage.setItem(
+        `brieflens_portal_${portalToken}`,
+        JSON.stringify({
+          briefId,
+          projectName,
+          project_description: state.project_description || "",
+          analysisData: state.analysisData,
+        })
+      );
+      setIsGenerating(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => setIsGenerating(false), 800);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [briefId, portalToken, projectName, state.analysisData, state.project_description]);
 
   const handleCopyLink = () => {
     if (isGenerating) return;
@@ -88,12 +115,28 @@ export default function QAGeneratedPage() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const openPortal = () => {
+    navigate(`/portal/${portalToken}`, {
+      state: {
+        briefId,
+        projectName,
+        project_description: state.project_description || "",
+        analysisData: state.analysisData,
+      },
+    });
+  };
+
   const handleNextPromptSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = nextPrompt.trim();
     if (!trimmed) return;
     navigate("/analyze", {
-      state: { briefId, projectName, prompt: trimmed },
+      state: {
+        briefId,
+        projectName,
+        project_description: trimmed,
+        prompt: trimmed,
+      },
     });
   };
 
@@ -101,6 +144,9 @@ export default function QAGeneratedPage() {
     localStorage.removeItem("brieflens_user");
     navigate("/login");
   };
+
+  const questionCount =
+    state.analysisData?.interview_questions?.questions?.length ?? 0;
 
   const renderRequirementGroup = (title: string, items: RequirementItem[]) => (
     <div>
@@ -114,7 +160,7 @@ export default function QAGeneratedPage() {
             className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-[13px] text-[#c8d6e8] transition hover:bg-[#1d2d45]/70 hover:text-white"
           >
             {isGenerating ? (
-              <span className="mt-1 h-3.5 w-3.5 shrink-0 rounded-full bg-[#243754] animate-pulse" />
+              <span className="mt-1 h-3.5 w-3.5 shrink-0 animate-pulse rounded-full bg-[#243754]" />
             ) : (
               <Check className="mt-0.5 h-4 w-4 shrink-0 stroke-[2.5] text-[#6d98cf]" />
             )}
@@ -135,13 +181,12 @@ export default function QAGeneratedPage() {
         />
       )}
 
-      {/* Left Sidebar: Wider proportion (w-72) & layered dark-navy gradient */}
+      {/* Left Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-[#24354f] bg-gradient-to-b from-[#172438] via-[#131e30] to-[#101929] transition-transform duration-200 md:static md:translate-x-0 ${
           mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        {/* Brand Header (Fixed h-16 to align seamlessly with right top bar) */}
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#24354f]/80 px-5">
           <button
             type="button"
@@ -162,7 +207,6 @@ export default function QAGeneratedPage() {
           </button>
         </div>
 
-        {/* Done Status Pill */}
         <div className="px-4 pt-5 pb-3">
           <button
             type="button"
@@ -172,6 +216,8 @@ export default function QAGeneratedPage() {
                 state: {
                   briefId,
                   projectName,
+                  project_description: state.project_description || "",
+                  analysisData: state.analysisData,
                   confirmed: knownReqs,
                   unclear: unclearReqs,
                   missing: missingReqs,
@@ -195,14 +241,12 @@ export default function QAGeneratedPage() {
           </button>
         </div>
 
-        {/* Scrollable Requirements Summary */}
         <div className="flex-1 space-y-6 overflow-y-auto px-4 py-3">
           {renderRequirementGroup("Known Requirements", knownReqs)}
           {renderRequirementGroup("Missing Requirements", missingReqs)}
           {renderRequirementGroup("Unclear Requirements", unclearReqs)}
         </div>
 
-        {/* Sidebar Footer: Settings (aligned bottom height) */}
         <div className="flex h-14 shrink-0 items-center border-t border-[#24354f]/80 px-4 text-sm text-[#b9c8dc]">
           <button
             type="button"
@@ -215,9 +259,8 @@ export default function QAGeneratedPage() {
         </div>
       </aside>
 
-      {/* Main Content Area (Deep ambient navy gradient) */}
+      {/* Main Content Area */}
       <div className="flex flex-1 flex-col overflow-hidden bg-[radial-gradient(ellipse_at_top,_#132036_0%,_#0c1421_55%,_#09101b_100%)]">
-        {/* Desktop Top Bar (Fixed h-16 to align perfectly with Brand Header) */}
         <header className="hidden h-16 shrink-0 items-center justify-between border-b border-[#24354f]/80 bg-[#121c2d]/50 px-7 md:flex">
           <span className="rounded-md border border-[#2b3e5c] bg-[#111b2b]/80 px-2.5 py-1 text-xs font-medium text-[#8fa4c2]">
             {projectName}
@@ -232,7 +275,6 @@ export default function QAGeneratedPage() {
           </button>
         </header>
 
-        {/* Mobile Top Bar */}
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#24354f] bg-[#141f31] px-4 md:hidden">
           <button
             type="button"
@@ -253,16 +295,13 @@ export default function QAGeneratedPage() {
           </button>
         </header>
 
-        {/* Center Section: Balanced Hero + Wider Q&A Card (max-w-xl) */}
         <main className="flex flex-1 flex-col items-center justify-center px-6 py-8">
           <div className="w-full max-w-xl space-y-7">
             <h1 className="text-center text-3xl font-semibold tracking-tight text-white sm:text-4xl">
               Thanks for using Brief Lens
             </h1>
 
-            {/* Q&A Generation & Link Card */}
             <div className="overflow-hidden rounded-2xl border border-[#324766] bg-gradient-to-b from-[#1b2940] to-[#152134] shadow-[0_14px_38px_rgba(4,9,18,0.55)]">
-              {/* Top Half: Status */}
               <div className="flex flex-col items-center justify-center border-b border-[#2a3d5c] px-8 py-9 text-center">
                 {isGenerating ? (
                   <>
@@ -282,7 +321,8 @@ export default function QAGeneratedPage() {
                       <Check className="h-6 w-6 stroke-[2.75] text-[#8ab4eb]" />
                     </div>
                     <h2 className="text-lg font-semibold text-white">
-                      Q&amp;A Ready
+                      Q&amp;A Ready{" "}
+                      {questionCount > 0 ? `(${questionCount} questions)` : ""}
                     </h2>
                     <p className="mt-1.5 text-sm text-[#8fa4c2]">
                       Share the link below with your client to collect answers.
@@ -291,14 +331,13 @@ export default function QAGeneratedPage() {
                 )}
               </div>
 
-              {/* Bottom Half: Shareable Link (Ghost loader while generating) */}
               <div className="flex flex-col items-center justify-center bg-[#121c2d]/40 px-8 py-7 text-center">
                 <span className="text-sm font-semibold tracking-wide text-white">
                   Link for Q&amp;A
                 </span>
 
                 {isGenerating ? (
-                  <div className="mt-3.5 flex w-full max-w-md items-center justify-between gap-3 rounded-xl border border-[#2a3d5c] bg-[#101929]/80 px-4 py-3 animate-pulse">
+                  <div className="mt-3.5 flex w-full max-w-md animate-pulse items-center justify-between gap-3 rounded-xl border border-[#2a3d5c] bg-[#101929]/80 px-4 py-3">
                     <div className="h-3.5 w-3/4 rounded-md bg-[#1e2f4a]" />
                     <div className="flex gap-2">
                       <div className="h-5 w-5 rounded bg-[#243754]" />
@@ -310,7 +349,7 @@ export default function QAGeneratedPage() {
                     <div className="mt-3.5 flex w-full max-w-md items-center gap-2 rounded-xl border border-[#2d405e] bg-[#101a2a]/90 px-4 py-2.5 shadow-inner">
                       <button
                         type="button"
-                        onClick={() => navigate(`/portal/${portalToken}`)}
+                        onClick={openPortal}
                         className="min-w-0 flex-1 truncate text-left text-xs text-[#c8d6e8] transition hover:text-white hover:underline sm:text-sm"
                         title="Open Client Q&A Portal"
                       >
@@ -330,7 +369,7 @@ export default function QAGeneratedPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => navigate(`/portal/${portalToken}`)}
+                        onClick={openPortal}
                         title="Open Q&A link"
                         className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#8fa4c2] transition-all hover:bg-[#3d5a80] hover:text-white hover:shadow-[0_0_12px_rgba(75,110,155,0.55)]"
                       >
@@ -349,7 +388,6 @@ export default function QAGeneratedPage() {
           </div>
         </main>
 
-        {/* Bottom Floating Prompt Input (No misaligned full-width border bar) */}
         <form onSubmit={handleNextPromptSubmit} className="px-6 pt-2 pb-6">
           <div className="mx-auto flex max-w-2xl items-center gap-2 rounded-xl border border-[#2d405e] bg-[#101a2a]/90 px-4 py-2.5 shadow-inner transition-all focus-within:border-[#4b6e9b] focus-within:bg-[#132033] focus-within:ring-1 focus-within:ring-[#4b6e9b]/40">
             <input

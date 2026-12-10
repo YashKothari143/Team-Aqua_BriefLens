@@ -12,67 +12,49 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
+import { clearDemoSession, getDemoUser } from "../services/demoSession";
 
-interface SavedProject {
+interface ActiveProject {
   id: string;
   briefId: string;
   name: string;
   prompt: string;
 }
 
-const STORAGE_KEY = "brieflens_projects";
+const STORAGE_KEY = "brieflens_active_project";
+const LEGACY_STORAGE_KEY = "brieflens_projects";
 
-const INITIAL_PROJECTS: SavedProject[] = [
-  {
-    id: "proj-1",
-    briefId: "demo-brief-1",
-    name: "Project 1",
-    prompt:
-      "Build a client portal with secure login, document upload, and admin approval workflow.",
-  },
-  {
-    id: "proj-2",
-    briefId: "demo-brief-2",
-    name: "Project 2",
-    prompt:
-      "We need a fast e-commerce app by next month integrated with our existing ERP around $15k.",
-  },
-  {
-    id: "proj-3",
-    briefId: "demo-brief-3",
-    name: "Project 3",
-    prompt:
-      "Create an internal HR onboarding dashboard with automated email reminders.",
-  },
-];
+const DEFAULT_PROJECT: ActiveProject = {
+  id: "proj-active-1",
+  briefId: "demo-brief-1",
+  name: "Active Project",
+  prompt: "",
+};
 
-function loadSavedProjects(): SavedProject[] {
+function loadActiveProject(): ActiveProject {
   try {
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (parsed && typeof parsed === "object" && parsed.id) {
+        return parsed as ActiveProject;
+      }
     }
   } catch {
-    // Fall back to default projects if stored data is invalid
+    // Fall back to default active project
   }
-  return INITIAL_PROJECTS;
+  return DEFAULT_PROJECT;
 }
 
 export default function WorkspacePage() {
   const navigate = useNavigate();
+  const user = getDemoUser();
 
-  const storedUser = localStorage.getItem("brieflens_user");
-  const user = storedUser
-    ? JSON.parse(storedUser)
-    : { name: "Demo User", email: "demo@brieflens.com" };
-
-  const [projects, setProjects] = useState<SavedProject[]>(loadSavedProjects);
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    () => loadSavedProjects()[0]?.id ?? null
-  );
+  const [activeProject, setActiveProject] =
+    useState<ActiveProject>(loadActiveProject);
   const [searchQuery, setSearchQuery] = useState("");
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(() => loadActiveProject().prompt);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Modals
@@ -82,21 +64,21 @@ export default function WorkspacePage() {
   const [strictQuoteCheck, setStrictQuoteCheck] = useState(true);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  const filteredProjects = projects.filter((p) =>
-    p.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const matchesSearch =
+    !searchQuery.trim() ||
+    activeProject.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    activeProject.prompt.toLowerCase().includes(searchQuery.toLowerCase());
 
-  const handleSelectProject = (project: SavedProject) => {
-    setSelectedProjectId(project.id);
-    setPrompt(project.prompt);
+  const handleSelectProject = () => {
+    setPrompt(activeProject.prompt);
     setMobileMenuOpen(false);
-    setStatusMessage(`Loaded ${project.name}`);
+    setStatusMessage(`Loaded ${activeProject.name}`);
   };
 
-  const handleViewClientDetails = (project: SavedProject) => {
+  const handleViewClientDetails = () => {
     setMobileMenuOpen(false);
-    navigate(`/verified/${project.briefId}`, {
-      state: { projectName: project.name },
+    navigate(`/verified/${activeProject.briefId}`, {
+      state: { projectName: activeProject.name },
     });
   };
 
@@ -104,23 +86,19 @@ export default function WorkspacePage() {
     const trimmed = prompt.trim();
     if (!trimmed) return;
 
-    const newProject: SavedProject = {
-      id: `proj-${Date.now()}`,
-      briefId: `brief-${Date.now()}`,
-      name: `Project ${projects.length + 1}`,
+    const updatedProject: ActiveProject = {
+      ...activeProject,
       prompt: trimmed,
     };
 
-    const updated = [newProject, ...projects];
-    setProjects(updated);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    setSelectedProjectId(newProject.id);
+    setActiveProject(updatedProject);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedProject));
 
     navigate("/analyze", {
       state: {
-        projectId: newProject.id,
-        briefId: newProject.briefId,
-        projectName: newProject.name,
+        projectId: updatedProject.id,
+        briefId: updatedProject.briefId,
+        projectName: updatedProject.name,
         project_description: trimmed,
         prompt: trimmed,
       },
@@ -135,7 +113,7 @@ export default function WorkspacePage() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("brieflens_user");
+    clearDemoSession();
     navigate("/login");
   };
 
@@ -149,7 +127,7 @@ export default function WorkspacePage() {
         />
       )}
 
-      {/* Left Sidebar (Subtle navy vertical gradient + muted steel border) */}
+      {/* Left Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-[#24354f] bg-gradient-to-b from-[#172438] via-[#141f31] to-[#111b2b] transition-transform duration-200 md:static md:translate-x-0 ${
           mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
@@ -160,7 +138,6 @@ export default function WorkspacePage() {
           <button
             type="button"
             onClick={() => {
-              setSelectedProjectId(null);
               setPrompt("");
               setStatusMessage(null);
             }}
@@ -194,66 +171,39 @@ export default function WorkspacePage() {
           </div>
         </div>
 
-        {/* Project History List */}
+        {/* Single Active Project */}
         <div className="flex-1 overflow-y-auto px-3">
           <p className="px-2 pb-2.5 text-xs font-medium tracking-wide text-[#8fa4c2]">
-            Project History
+            Current Project
           </p>
           <div className="space-y-1.5">
-            {filteredProjects.length === 0 ? (
+            {!matchesSearch ? (
               <p className="px-2 py-2 text-xs text-slate-500">
-                No matching projects
+                No matching project
               </p>
             ) : (
-              filteredProjects.map((project) => {
-                const isSelected = project.id === selectedProjectId;
-                return (
-                  <div
-                    key={project.id}
-                    className={`group flex items-center gap-1 rounded-lg pr-1.5 transition-all duration-200 ${
-                      isSelected
-                        ? "border border-[#47648d]/50 bg-gradient-to-r from-[#364e70] via-[#2c4160] to-[#23354f] text-white shadow-[0_2px_12px_rgba(12,20,33,0.45)]"
-                        : "border border-transparent text-[#c1d0e4] hover:border-[#2e4363]/70 hover:bg-[#1d2d45]/80 hover:text-white"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleSelectProject(project)}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left text-sm"
-                    >
-                      <FileText
-                        className={`h-4 w-4 shrink-0 transition-colors ${
-                          isSelected
-                            ? "text-slate-100"
-                            : "text-[#7d93b2] group-hover:text-slate-200"
-                        }`}
-                      />
-                      <span
-                        className={`truncate ${
-                          isSelected ? "font-medium text-white" : ""
-                        }`}
-                      >
-                        {project.name}
-                      </span>
-                    </button>
+              <div className="group flex items-center gap-1 rounded-lg border border-[#47648d]/50 bg-gradient-to-r from-[#364e70] via-[#2c4160] to-[#23354f] pr-1.5 text-white shadow-[0_2px_12px_rgba(12,20,33,0.45)] transition-all duration-200">
+                <button
+                  type="button"
+                  onClick={handleSelectProject}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left text-sm"
+                >
+                  <FileText className="h-4 w-4 shrink-0 text-slate-100" />
+                  <span className="truncate font-medium text-white">
+                    {activeProject.name}
+                  </span>
+                </button>
 
-                    {/* Client Details button: smoothly pops up & glows on hover */}
-                    <button
-                      type="button"
-                      onClick={() => handleViewClientDetails(project)}
-                      title={`View client details for ${project.name}`}
-                      aria-label={`View client details for ${project.name}`}
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-all duration-200 ${
-                        isSelected
-                          ? "text-slate-200/80 opacity-85 hover:bg-[#4b6e9b] hover:text-white hover:opacity-100 hover:shadow-[0_0_12px_rgba(96,138,194,0.65)]"
-                          : "text-[#8ca4c4] opacity-0 group-hover:opacity-100 hover:bg-[#3d5a80] hover:text-white hover:shadow-[0_0_12px_rgba(96,138,194,0.6)]"
-                      }`}
-                    >
-                      <FileCheck2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                );
-              })
+                <button
+                  type="button"
+                  onClick={handleViewClientDetails}
+                  title={`View verified brief for ${activeProject.name}`}
+                  aria-label={`View verified brief for ${activeProject.name}`}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-200/80 opacity-85 transition-all duration-200 hover:bg-[#4b6e9b] hover:text-white hover:opacity-100 hover:shadow-[0_0_12px_rgba(96,138,194,0.65)]"
+                >
+                  <FileCheck2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -279,7 +229,7 @@ export default function WorkspacePage() {
         </div>
       </aside>
 
-      {/* Main Content Area (Deep ambient navy gradient) */}
+      {/* Main Content Area */}
       <div className="flex flex-1 flex-col bg-[radial-gradient(ellipse_at_top,_#132036_0%,_#0c1421_55%,_#09101b_100%)]">
         {/* Mobile Top Bar */}
         <header className="flex items-center justify-between border-b border-[#24354f] bg-[#141f31] px-4 py-3.5 md:hidden">
@@ -287,7 +237,7 @@ export default function WorkspacePage() {
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             className="rounded-md p-1 text-slate-300 hover:bg-[#1e2e47]"
-            aria-label="Open project history"
+            aria-label="Open project menu"
           >
             <Menu className="h-5 w-5" />
           </button>
@@ -309,7 +259,6 @@ export default function WorkspacePage() {
               Welcome to Brief Lens
             </h1>
 
-            {/* Project Input Box (Layered navy surface gradient + subtle steel border) */}
             <div className="rounded-xl border border-[#324766] bg-gradient-to-b from-[#1b2940] to-[#152134] p-5 shadow-[0_14px_38px_rgba(4,9,18,0.55)] transition-all focus-within:border-[#4b6e9b] focus-within:shadow-[0_0_0_1px_rgba(75,110,155,0.35),0_14px_38px_rgba(4,9,18,0.65)]">
               <label className="mb-3 block text-sm font-medium text-[#8ea4c2]">
                 Describe your project

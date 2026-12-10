@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Aperture, ArrowRight, Loader2, Lock, Mail } from "lucide-react";
+import { startDemoSession} from "../services/demoSession";
+
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -15,19 +17,16 @@ export default function LoginPage() {
 
     setLoading(true);
     await new Promise((res) => setTimeout(res, 500));
-    localStorage.setItem(
-      "brieflens_user",
-      JSON.stringify({ email: email.trim(), name: email.split("@")[0] })
-    );
+    startDemoSession({
+      email: email.trim(),
+      name: email.split("@")[0],
+    });
     setLoading(false);
     navigate("/");
   };
 
   const handleDemoLogin = () => {
-    localStorage.setItem(
-      "brieflens_user",
-      JSON.stringify({ email: "demo@brieflens.com", name: "Demo User" })
-    );
+    startDemoSession();
     navigate("/");
   };
 

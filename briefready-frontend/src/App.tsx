@@ -1,4 +1,5 @@
 import { Routes, Route, Navigate } from "react-router-dom";
+import { isDemoSessionActive } from "./services/demoSession";
 import LoginPage from "./pages/LoginPage";
 import WorkspacePage from "./pages/WorkspacePage";
 import AnalysisPage from "./pages/AnalysisPage";
@@ -8,7 +9,7 @@ import ClientPortalPage from "./pages/ClietnPortalPage";
 import VerifiedBriefPage from "./pages/VerifiedBriefPage";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const isAuthenticated = Boolean(localStorage.getItem("brieflens_user"));
+  const isAuthenticated = isDemoSessionActive();
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 }
 
