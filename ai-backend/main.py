@@ -1,3 +1,4 @@
+import os
 import traceback
 from typing import Dict, Optional
 from fastapi import FastAPI, HTTPException
@@ -12,10 +13,18 @@ from fast_pipeline import run_fast_4_agent_pipeline
 
 app = FastAPI(title="BriefLens AI Backend", version="2.0")
 
+# Reads comma-separated origins from env vars, defaulting to "*" for easy testing
+raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+allowed_origins = (
+    ["*"]
+    if raw_origins == "*"
+    else [o.strip() for o in raw_origins.split(",") if o.strip()]
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials=(allowed_origins != ["*"]),
     allow_methods=["*"],
     allow_headers=["*"],
 )
